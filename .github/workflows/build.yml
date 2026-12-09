@@ -1,0 +1,885 @@
+name: Build BT Remote APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate Complete Android Project
+        run: |
+          mkdir -p app/src/main/java/com/btremote/app
+          mkdir -p app/src/main/assets
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "BTRemote"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.4.0' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.btremote.app'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.btremote.app"
+                  minSdk 23
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+              <application
+                  android:label="BT Remote"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/btremote/app/MainActivity.java
+          package com.btremote.app;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.bluetooth.BluetoothAdapter;
+          import android.bluetooth.BluetoothDevice;
+          import android.bluetooth.BluetoothGatt;
+          import android.bluetooth.BluetoothGattCallback;
+          import android.bluetooth.BluetoothGattCharacteristic;
+          import android.bluetooth.BluetoothGattService;
+          import android.bluetooth.BluetoothManager;
+          import android.bluetooth.BluetoothProfile;
+          import android.bluetooth.BluetoothSocket;
+          import android.bluetooth.le.BluetoothLeScanner;
+          import android.bluetooth.le.ScanCallback;
+          import android.bluetooth.le.ScanResult;
+          import android.content.Context;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.media.AudioManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.KeyEvent;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.ArrayAdapter;
+          import android.widget.Toast;
+
+          import java.io.OutputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.util.ArrayList;
+          import java.util.Set;
+          import java.util.UUID;
+
+          public class MainActivity extends Activity {
+
+              private WebView webView;
+              private AudioManager audioManager;
+              private BluetoothAdapter btAdapter;
+              private BluetoothGatt bluetoothGatt;
+              private BluetoothGattCharacteristic writeChar;
+              private BluetoothSocket btSocket;
+              private OutputStream btOutStream;
+
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+              private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+              private String targetServiceUuid = "0000ffe0-0000-1000-8000-00805f9b34fb";
+              private String targetCharUuid = "0000ffe1-0000-1000-8000-00805f9b34fb";
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().setStatusBarColor(Color.parseColor("#111317"));
+                  getWindow().setNavigationBarColor(Color.parseColor("#111317"));
+
+                  audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                  BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                  if (bm != null) btAdapter = bm.getAdapter();
+
+                  webView = new WebView(this);
+                  webView.setBackgroundColor(Color.parseColor("#111317"));
+                  WebSettings ws = webView.getSettings();
+                  ws.setJavaScriptEnabled(true);
+                  ws.setDomStorageEnabled(true);
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.addJavascriptInterface(new BTBridge(), "AndroidBT");
+                  webView.loadUrl("file:///android_asset/index.html");
+                  setContentView(webView);
+              }
+
+              private boolean hasBtPermissions() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                          && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+                  }
+                  return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+              }
+
+              private void requestBtPermissions() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      requestPermissions(new String[]{
+                          Manifest.permission.BLUETOOTH_SCAN,
+                          Manifest.permission.BLUETOOTH_CONNECT
+                      }, 101);
+                  } else {
+                      requestPermissions(new String[]{
+                          Manifest.permission.ACCESS_FINE_LOCATION
+                      }, 101);
+                  }
+              }
+
+              private void callJS(final String js) {
+                  mainHandler.post(() -> webView.evaluateJavascript(js, null));
+              }
+
+              private void closeConnections() {
+                  try {
+                      if (bluetoothGatt != null) {
+                          bluetoothGatt.disconnect();
+                          bluetoothGatt.close();
+                          bluetoothGatt = null;
+                      }
+                      writeChar = null;
+                  } catch (Exception ignored) {}
+                  try {
+                      if (btSocket != null) {
+                          btSocket.close();
+                          btSocket = null;
+                      }
+                      btOutStream = null;
+                  } catch (Exception ignored) {}
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  closeConnections();
+              }
+
+              public class BTBridge {
+
+                  @JavascriptInterface
+                  public int getPhoneVolume() {
+                      if (audioManager == null) return 60;
+                      int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                      int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                      return (cur * 100) / max;
+                  }
+
+                  @JavascriptInterface
+                  public void openPicker(String sUuid, String cUuid) {
+                      targetServiceUuid = sUuid.trim();
+                      targetCharUuid = cUuid.trim();
+
+                      mainHandler.post(() -> {
+                          if (btAdapter == null) {
+                              Toast.makeText(MainActivity.this, "Bluetooth not supported", Toast.LENGTH_SHORT).show();
+                              return;
+                          }
+                          if (!hasBtPermissions()) {
+                              requestBtPermissions();
+                              Toast.makeText(MainActivity.this, "Allow Bluetooth permission & tap Connect again", Toast.LENGTH_LONG).show();
+                              return;
+                          }
+                          if (!btAdapter.isEnabled()) {
+                              Toast.makeText(MainActivity.this, "Please turn ON Bluetooth first", Toast.LENGTH_SHORT).show();
+                              return;
+                          }
+
+                          final ArrayList<String> labels = new ArrayList<>();
+                          final ArrayList<BluetoothDevice> devices = new ArrayList<>();
+                          final ArrayList<Boolean> isBleList = new ArrayList<>();
+                          final ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                              MainActivity.this, android.R.layout.simple_list_item_1, labels
+                          );
+
+                          try {
+                              Set<BluetoothDevice> bonded = btAdapter.getBondedDevices();
+                              if (bonded != null) {
+                                  for (BluetoothDevice d : bonded) {
+                                      String n = d.getName() != null ? d.getName() : d.getAddress();
+                                      labels.add("[Classic] " + n);
+                                      devices.add(d);
+                                      isBleList.add(false);
+                                  }
+                              }
+                          } catch (SecurityException ignored) {}
+
+                          final BluetoothLeScanner scanner = btAdapter.getBluetoothLeScanner();
+                          final ScanCallback scanCallback = new ScanCallback() {
+                              @Override
+                              public void onScanResult(int callbackType, ScanResult result) {
+                                  BluetoothDevice d = result.getDevice();
+                                  try {
+                                      String name = d.getName();
+                                      if (name == null || name.isEmpty()) return;
+                                      String tag = "[BLE] " + name + " (" + d.getAddress() + ")";
+                                      if (!labels.contains(tag)) {
+                                          labels.add(tag);
+                                          devices.add(d);
+                                          isBleList.add(true);
+                                          adapter.notifyDataSetChanged();
+                                      }
+                                  } catch (SecurityException ignored) {}
+                              }
+                          };
+
+                          if (scanner != null) {
+                              try {
+                                  scanner.startScan(scanCallback);
+                                  mainHandler.postDelayed(() -> {
+                                      try { scanner.stopScan(scanCallback); } catch (Exception ignored) {}
+                                  }, 8000);
+                              } catch (SecurityException ignored) {}
+                          }
+
+                          new AlertDialog.Builder(MainActivity.this)
+                              .setTitle("Select Light / Speaker BT")
+                              .setAdapter(adapter, (dialog, which) -> {
+                                  if (scanner != null) {
+                                      try { scanner.stopScan(scanCallback); } catch (Exception ignored) {}
+                                  }
+                                  BluetoothDevice selected = devices.get(which);
+                                  boolean isBle = isBleList.get(which);
+                                  closeConnections();
+                                  if (isBle) connectBLE(selected);
+                                  else connectClassic(selected);
+                              })
+                              .setNegativeButton("Cancel", (dialog, which) -> {
+                                  if (scanner != null) {
+                                      try { scanner.stopScan(scanCallback); } catch (Exception ignored) {}
+                                  }
+                              })
+                              .show();
+                      });
+                  }
+
+                  private void connectClassic(final BluetoothDevice device) {
+                      new Thread(() -> {
+                          try {
+                              String name = device.getName() != null ? device.getName() : "Classic BT";
+                              btSocket = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                              btSocket.connect();
+                              btOutStream = btSocket.getOutputStream();
+                              callJS("onBTStatus(true, '" + name.replace("'", "") + "')");
+                          } catch (Exception e) {
+                              closeConnections();
+                              callJS("onBTStatus(false, 'Classic connect failed')");
+                          }
+                      }).start();
+                  }
+
+                  private void connectBLE(BluetoothDevice device) {
+                      try {
+                          String name = device.getName() != null ? device.getName() : "BLE Device";
+                          callJS("onBTStatus(false, 'Connecting BLE...')");
+                          bluetoothGatt = device.connectGatt(MainActivity.this, false, new BluetoothGattCallback() {
+                              @Override
+                              public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+                                  if (newState == BluetoothProfile.STATE_CONNECTED) {
+                                      try { gatt.discoverServices(); } catch (SecurityException ignored) {}
+                                  } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                                      writeChar = null;
+                                      callJS("onBTStatus(false, 'Disconnected')");
+                                  }
+                              }
+
+                              @Override
+                              public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+                                  BluetoothGattCharacteristic found = null;
+                                  try {
+                                      BluetoothGattService srv = gatt.getService(UUID.fromString(targetServiceUuid));
+                                      if (srv != null) {
+                                          found = srv.getCharacteristic(UUID.fromString(targetCharUuid));
+                                      }
+                                  } catch (Exception ignored) {}
+
+                                  if (found == null) {
+                                      for (BluetoothGattService s : gatt.getServices()) {
+                                          for (BluetoothGattCharacteristic c : s.getCharacteristics()) {
+                                              int props = c.getProperties();
+                                              if ((props & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
+                                                  (props & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+                                                  found = c;
+                                                  break;
+                                              }
+                                          }
+                                          if (found != null) break;
+                                      }
+                                  }
+
+                                  if (found != null) {
+                                      writeChar = found;
+                                      callJS("onBTStatus(true, '" + name.replace("'", "") + "')");
+                                  } else {
+                                      callJS("onBTStatus(false, 'No writable characteristic')");
+                                  }
+                              }
+                          });
+                      } catch (SecurityException e) {
+                          callJS("onBTStatus(false, 'Permission error')");
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public void sendCommand(final String cmd) {
+                      handleSpeakerAudio(cmd);
+
+                      final byte[] data = (cmd + "\n").getBytes(StandardCharsets.UTF_8);
+                      if (bluetoothGatt != null && writeChar != null) {
+                          try {
+                              writeChar.setValue(data);
+                              bluetoothGatt.writeCharacteristic(writeChar);
+                          } catch (Exception ignored) {}
+                      } else if (btOutStream != null) {
+                          new Thread(() -> {
+                              try {
+                                  btOutStream.write(data);
+                                  btOutStream.flush();
+                              } catch (Exception ignored) {}
+                          }).start();
+                      }
+                  }
+
+                  private void handleSpeakerAudio(String cmd) {
+                      if (audioManager == null) return;
+                      if (cmd.startsWith("VOL_UP")) {
+                          audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                      } else if (cmd.startsWith("VOL_DOWN")) {
+                          audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                      } else if (cmd.equals("SPEAKER_MUTE")) {
+                          audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                      } else if (cmd.startsWith("SPEAKER_UNMUTE")) {
+                          audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                      } else if (cmd.equals("MEDIA_PLAY") || cmd.equals("MEDIA_PAUSE")) {
+                          dispatchKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                      } else if (cmd.equals("MEDIA_NEXT")) {
+                          dispatchKey(KeyEvent.KEYCODE_MEDIA_NEXT);
+                      } else if (cmd.equals("MEDIA_PREV")) {
+                          dispatchKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                      }
+                  }
+
+                  private void dispatchKey(int keyCode) {
+                      audioManager.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+                      audioManager.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/assets/index.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+            <title>BT Remote</title>
+            <style>
+              :root {
+                --bg-main: #111317;
+                --card-border: #2a3038;
+                --text-light: #f1f5f9;
+                --text-muted: #94a3b8;
+              }
+              * {
+                box-sizing: border-box;
+                margin: 0;
+                padding: 0;
+                -webkit-tap-highlight-color: transparent;
+                font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+              }
+              body {
+                background-color: var(--bg-main);
+                color: var(--text-light);
+                min-height: 100vh;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                padding: 16px;
+              }
+              .top-bar {
+                width: 100%;
+                max-width: 350px;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-bottom: 14px;
+              }
+              .bt-btn {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                background: #1e242c;
+                border: 1px solid #323a46;
+                color: var(--text-light);
+                padding: 8px 14px;
+                border-radius: 12px;
+                font-size: 13px;
+                font-weight: 600;
+              }
+              .bt-dot {
+                width: 9px;
+                height: 9px;
+                border-radius: 50%;
+                background: #ef4444;
+                box-shadow: 0 0 8px #ef4444;
+              }
+              .bt-dot.connected {
+                background: #22c55e;
+                box-shadow: 0 0 8px #22c55e;
+              }
+              .icon-btn {
+                width: 42px;
+                height: 42px;
+                background: #1e242c;
+                border: 1px solid #323a46;
+                border-radius: 12px;
+                color: var(--text-light);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+              }
+              .status-pill {
+                font-size: 12px;
+                color: var(--text-muted);
+                margin-bottom: 12px;
+                height: 18px;
+                text-align: center;
+              }
+              .remote-card {
+                width: 100%;
+                max-width: 340px;
+                background: linear-gradient(180deg, #1f2329 0%, #171a1f 100%);
+                border: 1px solid var(--card-border);
+                border-radius: 28px;
+                padding: 20px 18px;
+                box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+              }
+              .grid-4 {
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                gap: 12px;
+              }
+              .r-btn {
+                aspect-ratio: 1 / 1;
+                border-radius: 50%;
+                border: 1.5px solid rgba(255, 255, 255, 0.45);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 13px;
+                font-weight: 600;
+                color: #ffffff;
+                user-select: none;
+                box-shadow:
+                  inset 0 3px 6px rgba(255, 255, 255, 0.35),
+                  inset 0 -3px 6px rgba(0, 0, 0, 0.35),
+                  0 4px 10px rgba(0, 0, 0, 0.45);
+                transition: transform 0.1s ease, filter 0.1s ease;
+              }
+              .r-btn:active { transform: scale(0.91); filter: brightness(0.9); }
+              .r-btn.small-txt { font-size: 10.5px; letter-spacing: 0.3px; }
+              .r-btn.dark-txt { color: #1e293b; }
+
+              .c-white { background: linear-gradient(145deg, #ffffff, #d9dfe6); color: #111; }
+              .c-off   { background: linear-gradient(145deg, #2d3138, #141619); }
+              .c-on    { background: linear-gradient(145deg, #ef4444, #b91c1c); }
+              .c-red   { background: linear-gradient(145deg, #e14242, #b82828); }
+              .c-green { background: linear-gradient(145deg, #5eb85e, #3d8b3d); }
+              .c-blue  { background: linear-gradient(145deg, #3b78b8, #245285); }
+              .c-org1  { background: linear-gradient(145deg, #eeb067, #c9863b); }
+              .c-grn1  { background: linear-gradient(145deg, #86ca7b, #5ba451); }
+              .c-blu1  { background: linear-gradient(145deg, #69a9d8, #4483b3); }
+              .c-org2  { background: linear-gradient(145deg, #ed964a, #c76f26); }
+              .c-mint  { background: linear-gradient(145deg, #8fd3b8, #63ab8f); }
+              .c-purp1 { background: linear-gradient(145deg, #7462ae, #4e3d85); }
+              .c-yel1  { background: linear-gradient(145deg, #f3cd4f, #cca124); }
+              .c-teal1 { background: linear-gradient(145deg, #43ada4, #288078); }
+              .c-purp2 { background: linear-gradient(145deg, #a666aa, #7c4080); }
+              .c-yel2  { background: linear-gradient(145deg, #f0ea3a, #c4be19); }
+              .c-teal2 { background: linear-gradient(145deg, #429aa8, #276e7a); }
+              .c-pink  { background: linear-gradient(145deg, #e38ab2, #b85d87); }
+              .c-mode  { background: linear-gradient(145deg, #7e8d9c, #596775); }
+
+              .divider {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                margin: 18px 0 14px;
+                color: var(--text-muted);
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 1.5px;
+              }
+              .divider::before, .divider::after {
+                content: "";
+                flex: 1;
+                height: 1px;
+                background: #2c333d;
+              }
+              .vol-row {
+                display: grid;
+                grid-template-columns: 1fr 2fr 1fr;
+                gap: 12px;
+                align-items: center;
+                margin-top: 12px;
+              }
+              .vol-display {
+                background: #13161b;
+                border: 1px solid #2c333d;
+                border-radius: 18px;
+                padding: 10px 12px;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 6px;
+              }
+              .vol-text {
+                font-size: 11px;
+                font-weight: 700;
+                color: #cbd5e1;
+              }
+              .vol-bar-bg {
+                width: 100%;
+                height: 6px;
+                background: #272d36;
+                border-radius: 99px;
+                overflow: hidden;
+              }
+              .vol-bar-fill {
+                height: 100%;
+                width: 60%;
+                background: linear-gradient(90deg, #38bdf8, #3b82f6);
+                border-radius: 99px;
+                transition: width 0.2s ease;
+              }
+              .c-spk { background: linear-gradient(145deg, #374151, #1f2937); }
+              .c-vol { background: linear-gradient(145deg, #3b82f6, #1d4ed8); }
+              .c-mute { background: linear-gradient(145deg, #f59e0b, #b45309); }
+
+              .modal-overlay {
+                position: fixed;
+                inset: 0;
+                background: rgba(0,0,0,0.75);
+                display: none;
+                align-items: center;
+                justify-content: center;
+                padding: 20px;
+                z-index: 100;
+              }
+              .modal-overlay.open { display: flex; }
+              .modal {
+                width: 100%;
+                max-width: 320px;
+                background: #1e232a;
+                border: 1px solid #333c48;
+                border-radius: 20px;
+                padding: 20px;
+              }
+              .modal h3 { font-size: 16px; margin-bottom: 12px; }
+              .modal label { display: block; font-size: 12px; color: var(--text-muted); margin: 10px 0 4px; }
+              .modal input {
+                width: 100%;
+                background: #12151a;
+                border: 1px solid #323a46;
+                color: #fff;
+                padding: 8px 10px;
+                border-radius: 10px;
+                font-size: 12px;
+              }
+              .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+              .btn-save { background: #3b82f6; color: #fff; border: none; padding: 8px 14px; border-radius: 10px; font-weight: 600; }
+              .btn-close { background: #334155; color: #fff; border: none; padding: 8px 14px; border-radius: 10px; }
+            </style>
+          </head>
+          <body>
+            <div class="top-bar">
+              <button class="bt-btn" onclick="connectBT()">
+                <span class="bt-dot" id="btDot"></span>
+                <span id="btText">Connect BT</span>
+              </button>
+              <button class="icon-btn" onclick="toggleModal(true)">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="4" y1="7" x2="20" y2="7"></line>
+                  <line x1="4" y1="12" x2="20" y2="12"></line>
+                  <line x1="4" y1="17" x2="20" y2="17"></line>
+                  <circle cx="9" cy="7" r="2" fill="#1e242c"></circle>
+                  <circle cx="15" cy="12" r="2" fill="#1e242c"></circle>
+                  <circle cx="10" cy="17" r="2" fill="#1e242c"></circle>
+                </svg>
+              </button>
+            </div>
+
+            <div class="status-pill" id="statusText">Ready</div>
+
+            <div class="remote-card">
+              <div class="grid-4">
+                <button class="r-btn c-white dark-txt" onclick="sendCmd('BRIGHT_UP')">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+                  </svg>
+                </button>
+                <button class="r-btn c-white dark-txt" onclick="sendCmd('BRIGHT_DOWN')">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                    <circle cx="12" cy="12" r="3.5"></circle>
+                    <path d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M7 17l-1.4 1.4M18.4 5.6L17 7"/>
+                  </svg>
+                </button>
+                <button class="r-btn c-off" onclick="sendCmd('LIGHT_OFF')">OFF</button>
+                <button class="r-btn c-on" onclick="sendCmd('LIGHT_ON')">ON</button>
+
+                <button class="r-btn c-red" onclick="sendCmd('COLOR_RED')">R</button>
+                <button class="r-btn c-green" onclick="sendCmd('COLOR_GREEN')">G</button>
+                <button class="r-btn c-blue" onclick="sendCmd('COLOR_BLUE')">B</button>
+                <button class="r-btn c-white dark-txt" onclick="sendCmd('COLOR_WHITE')">W</button>
+
+                <button class="r-btn c-org1" onclick="sendCmd('COLOR_ORG1')"></button>
+                <button class="r-btn c-grn1" onclick="sendCmd('COLOR_GRN1')"></button>
+                <button class="r-btn c-blu1" onclick="sendCmd('COLOR_BLU1')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_FLASH')">FLASH</button>
+
+                <button class="r-btn c-org2" onclick="sendCmd('COLOR_ORG2')"></button>
+                <button class="r-btn c-mint" onclick="sendCmd('COLOR_MINT')"></button>
+                <button class="r-btn c-purp1" onclick="sendCmd('COLOR_PURP1')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_STROBE')">STROBE</button>
+
+                <button class="r-btn c-yel1" onclick="sendCmd('COLOR_YEL1')"></button>
+                <button class="r-btn c-teal1" onclick="sendCmd('COLOR_TEAL1')"></button>
+                <button class="r-btn c-purp2" onclick="sendCmd('COLOR_PURP2')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_FADE')">FADE</button>
+
+                <button class="r-btn c-yel2" onclick="sendCmd('COLOR_YEL2')"></button>
+                <button class="r-btn c-teal2" onclick="sendCmd('COLOR_TEAL2')"></button>
+                <button class="r-btn c-pink" onclick="sendCmd('COLOR_PINK')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_SMOOTH')">SMOOTH</button>
+              </div>
+
+              <div class="divider">SPEAKER &amp; VOLUME</div>
+
+              <div class="grid-4">
+                <button class="r-btn c-spk" onclick="sendCmd('MEDIA_PREV')">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                </button>
+                <button class="r-btn c-spk" id="playBtn" onclick="togglePlay()">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                </button>
+                <button class="r-btn c-spk" onclick="sendCmd('MEDIA_NEXT')">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                </button>
+                <button class="r-btn c-mute small-txt" onclick="toggleMute()">MUTE</button>
+              </div>
+
+              <div class="vol-row">
+                <button class="r-btn c-vol" onclick="changeVolume(-1)">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"></polygon>
+                    <line x1="16" y1="12" x2="21" y2="12"></line>
+                  </svg>
+                </button>
+                <div class="vol-display">
+                  <span class="vol-text" id="volLabel">VOL 60%</span>
+                  <div class="vol-bar-bg"><div class="vol-bar-fill" id="volFill"></div></div>
+                </div>
+                <button class="r-btn c-vol" onclick="changeVolume(1)">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"></polygon>
+                    <line x1="18" y1="9" x2="18" y2="15"></line>
+                    <line x1="15" y1="12" x2="21" y2="12"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="modal-overlay" id="settingsModal">
+              <div class="modal">
+                <h3>BLE Settings</h3>
+                <label>Service UUID</label>
+                <input type="text" id="serviceUuid" value="0000ffe0-0000-1000-8000-00805f9b34fb" />
+                <label>Characteristic UUID</label>
+                <input type="text" id="charUuid" value="0000ffe1-0000-1000-8000-00805f9b34fb" />
+                <div class="modal-actions">
+                  <button class="btn-close" onclick="toggleModal(false)">Close</button>
+                  <button class="btn-save" onclick="toggleModal(false)">Save</button>
+                </div>
+              </div>
+            </div>
+
+            <script>
+              let volume = 60;
+              let isMuted = false;
+              let isPlaying = false;
+
+              if (window.AndroidBT) {
+                volume = window.AndroidBT.getPhoneVolume();
+                updateVolumeUI();
+              }
+
+              function connectBT() {
+                const sUuid = document.getElementById('serviceUuid').value;
+                const cUuid = document.getElementById('charUuid').value;
+                if (window.AndroidBT) {
+                  window.AndroidBT.openPicker(sUuid, cUuid);
+                } else {
+                  document.getElementById('statusText').textContent = "Run inside APK for Bluetooth";
+                }
+              }
+
+              function onBTStatus(connected, msg) {
+                const dot = document.getElementById('btDot');
+                const txt = document.getElementById('btText');
+                const st = document.getElementById('statusText');
+                if (connected) {
+                  dot.classList.add('connected');
+                  txt.textContent = msg;
+                  st.textContent = "Connected: " + msg;
+                } else {
+                  dot.classList.remove('connected');
+                  txt.textContent = "Connect BT";
+                  st.textContent = msg;
+                }
+              }
+
+              function sendCmd(cmd) {
+                if (navigator.vibrate) navigator.vibrate(25);
+                document.getElementById('statusText').textContent = "Sent: " + cmd;
+                if (window.AndroidBT) {
+                  window.AndroidBT.sendCommand(cmd);
+                }
+              }
+
+              function changeVolume(dir) {
+                isMuted = false;
+                sendCmd(dir > 0 ? "VOL_UP" : "VOL_DOWN");
+                if (window.AndroidBT) {
+                  setTimeout(() => {
+                    volume = window.AndroidBT.getPhoneVolume();
+                    updateVolumeUI();
+                  }, 100);
+                } else {
+                  volume = Math.max(0, Math.min(100, volume + (dir * 10)));
+                  updateVolumeUI();
+                }
+              }
+
+              function toggleMute() {
+                isMuted = !isMuted;
+                updateVolumeUI();
+                sendCmd(isMuted ? "SPEAKER_MUTE" : "SPEAKER_UNMUTE");
+              }
+
+              function togglePlay() {
+                isPlaying = !isPlaying;
+                document.getElementById('playBtn').innerHTML = isPlaying
+                  ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
+                  : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+                sendCmd(isPlaying ? "MEDIA_PLAY" : "MEDIA_PAUSE");
+              }
+
+              function updateVolumeUI() {
+                const lbl = document.getElementById('volLabel');
+                const fill = document.getElementById('volFill');
+                if (isMuted) {
+                  lbl.textContent = "MUTED";
+                  fill.style.width = "0%";
+                } else {
+                  lbl.textContent = "VOL " + volume + "%";
+                  fill.style.width = volume + "%";
+                }
+              }
+
+              function toggleModal(open) {
+                document.getElementById('settingsModal').classList.toggle('open', open);
+              }
+            </script>
+          </body>
+          </html>
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BT-Remote-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
