@@ -1,4 +1,4 @@
-name: Build BT Remote APK
+name: Build IR Light & BT Speaker Remote APK
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate Complete Android Project
+      - name: Generate Complete Android IR + BT Project
         run: |
           mkdir -p app/src/main/java/com/btremote/app
           mkdir -p app/src/main/assets
@@ -40,7 +40,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "BTRemote"
+          rootProject.name = "IRRemote"
           include ':app'
           EOF
 
@@ -87,14 +87,11 @@ jobs:
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
-              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
-              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <uses-permission android:name="android.permission.TRANSMIT_IR" />
+              <uses-feature android:name="android.hardware.ConsumerIrManager" android:required="false" />
 
               <application
-                  android:label="BT Remote"
+                  android:label="IR Light &amp; Speaker"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                   <activity
                       android:name=".MainActivity"
@@ -112,57 +109,23 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/btremote/app/MainActivity.java
           package com.btremote.app;
 
-          import android.Manifest;
           import android.app.Activity;
-          import android.app.AlertDialog;
-          import android.bluetooth.BluetoothAdapter;
-          import android.bluetooth.BluetoothDevice;
-          import android.bluetooth.BluetoothGatt;
-          import android.bluetooth.BluetoothGattCallback;
-          import android.bluetooth.BluetoothGattCharacteristic;
-          import android.bluetooth.BluetoothGattService;
-          import android.bluetooth.BluetoothManager;
-          import android.bluetooth.BluetoothProfile;
-          import android.bluetooth.BluetoothSocket;
-          import android.bluetooth.le.BluetoothLeScanner;
-          import android.bluetooth.le.ScanCallback;
-          import android.bluetooth.le.ScanResult;
           import android.content.Context;
-          import android.content.pm.PackageManager;
           import android.graphics.Color;
+          import android.hardware.ConsumerIrManager;
           import android.media.AudioManager;
-          import android.os.Build;
           import android.os.Bundle;
-          import android.os.Handler;
-          import android.os.Looper;
           import android.view.KeyEvent;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
-          import android.widget.ArrayAdapter;
-          import android.widget.Toast;
-
-          import java.io.OutputStream;
-          import java.nio.charset.StandardCharsets;
-          import java.util.ArrayList;
-          import java.util.Set;
-          import java.util.UUID;
 
           public class MainActivity extends Activity {
 
               private WebView webView;
               private AudioManager audioManager;
-              private BluetoothAdapter btAdapter;
-              private BluetoothGatt bluetoothGatt;
-              private BluetoothGattCharacteristic writeChar;
-              private BluetoothSocket btSocket;
-              private OutputStream btOutStream;
-
-              private final Handler mainHandler = new Handler(Looper.getMainLooper());
-              private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
-              private String targetServiceUuid = "0000ffe0-0000-1000-8000-00805f9b34fb";
-              private String targetCharUuid = "0000ffe1-0000-1000-8000-00805f9b34fb";
+              private ConsumerIrManager irManager;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
@@ -171,8 +134,7 @@ jobs:
                   getWindow().setNavigationBarColor(Color.parseColor("#111317"));
 
                   audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                  BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-                  if (bm != null) btAdapter = bm.getAdapter();
+                  irManager = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
 
                   webView = new WebView(this);
                   webView.setBackgroundColor(Color.parseColor("#111317"));
@@ -180,61 +142,51 @@ jobs:
                   ws.setJavaScriptEnabled(true);
                   ws.setDomStorageEnabled(true);
                   webView.setWebViewClient(new WebViewClient());
-                  webView.addJavascriptInterface(new BTBridge(), "AndroidBT");
+                  webView.addJavascriptInterface(new RemoteBridge(), "AndroidRemote");
                   webView.loadUrl("file:///android_asset/index.html");
                   setContentView(webView);
               }
 
-              private boolean hasBtPermissions() {
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                      return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
-                          && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+              public class RemoteBridge {
+
+                  @JavascriptInterface
+                  public boolean hasIrBlaster() {
+                      return irManager != null && irManager.hasIrEmitter();
                   }
-                  return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-              }
 
-              private void requestBtPermissions() {
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                      requestPermissions(new String[]{
-                          Manifest.permission.BLUETOOTH_SCAN,
-                          Manifest.permission.BLUETOOTH_CONNECT
-                      }, 101);
-                  } else {
-                      requestPermissions(new String[]{
-                          Manifest.permission.ACCESS_FINE_LOCATION
-                      }, 101);
+                  @JavascriptInterface
+                  public boolean sendIrNec(String addrHex, int cmdByte) {
+                      if (irManager == null || !irManager.hasIrEmitter()) {
+                          return false;
+                      }
+                      try {
+                          String clean = addrHex.trim().replace("0x", "").replace("0X", "");
+                          int address16 = Integer.parseInt(clean, 16) & 0xFFFF;
+
+                          // Standard NEC 32-bit frame (LSB first):
+                          // 16-bit address + 8-bit command + 8-bit inverted command
+                          long raw = ((long) address16)
+                                   | (((long) (cmdByte & 0xFF)) << 16)
+                                   | (((long) ((~cmdByte) & 0xFF)) << 24);
+
+                          int[] pattern = new int[67];
+                          int idx = 0;
+                          pattern[idx++] = 9000;
+                          pattern[idx++] = 4500;
+
+                          for (int i = 0; i < 32; i++) {
+                              pattern[idx++] = 562;
+                              boolean isOne = ((raw >> i) & 1L) == 1L;
+                              pattern[idx++] = isOne ? 1687 : 562;
+                          }
+                          pattern[idx] = 562;
+
+                          irManager.transmit(38000, pattern);
+                          return true;
+                      } catch (Exception e) {
+                          return false;
+                      }
                   }
-              }
-
-              private void callJS(final String js) {
-                  mainHandler.post(() -> webView.evaluateJavascript(js, null));
-              }
-
-              private void closeConnections() {
-                  try {
-                      if (bluetoothGatt != null) {
-                          bluetoothGatt.disconnect();
-                          bluetoothGatt.close();
-                          bluetoothGatt = null;
-                      }
-                      writeChar = null;
-                  } catch (Exception ignored) {}
-                  try {
-                      if (btSocket != null) {
-                          btSocket.close();
-                          btSocket = null;
-                      }
-                      btOutStream = null;
-                  } catch (Exception ignored) {}
-              }
-
-              @Override
-              protected void onDestroy() {
-                  super.onDestroy();
-                  closeConnections();
-              }
-
-              public class BTBridge {
 
                   @JavascriptInterface
                   public int getPhoneVolume() {
@@ -245,200 +197,26 @@ jobs:
                   }
 
                   @JavascriptInterface
-                  public void openPicker(String sUuid, String cUuid) {
-                      targetServiceUuid = sUuid.trim();
-                      targetCharUuid = cUuid.trim();
-
-                      mainHandler.post(() -> {
-                          if (btAdapter == null) {
-                              Toast.makeText(MainActivity.this, "Bluetooth not supported", Toast.LENGTH_SHORT).show();
-                              return;
-                          }
-                          if (!hasBtPermissions()) {
-                              requestBtPermissions();
-                              Toast.makeText(MainActivity.this, "Allow Bluetooth permission & tap Connect again", Toast.LENGTH_LONG).show();
-                              return;
-                          }
-                          if (!btAdapter.isEnabled()) {
-                              Toast.makeText(MainActivity.this, "Please turn ON Bluetooth first", Toast.LENGTH_SHORT).show();
-                              return;
-                          }
-
-                          final ArrayList<String> labels = new ArrayList<>();
-                          final ArrayList<BluetoothDevice> devices = new ArrayList<>();
-                          final ArrayList<Boolean> isBleList = new ArrayList<>();
-                          final ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                              MainActivity.this, android.R.layout.simple_list_item_1, labels
-                          );
-
-                          try {
-                              Set<BluetoothDevice> bonded = btAdapter.getBondedDevices();
-                              if (bonded != null) {
-                                  for (BluetoothDevice d : bonded) {
-                                      String n = d.getName() != null ? d.getName() : d.getAddress();
-                                      labels.add("[Classic] " + n);
-                                      devices.add(d);
-                                      isBleList.add(false);
-                                  }
-                              }
-                          } catch (SecurityException ignored) {}
-
-                          final BluetoothLeScanner scanner = btAdapter.getBluetoothLeScanner();
-                          final ScanCallback scanCallback = new ScanCallback() {
-                              @Override
-                              public void onScanResult(int callbackType, ScanResult result) {
-                                  BluetoothDevice d = result.getDevice();
-                                  try {
-                                      String name = d.getName();
-                                      if (name == null || name.isEmpty()) return;
-                                      String tag = "[BLE] " + name + " (" + d.getAddress() + ")";
-                                      if (!labels.contains(tag)) {
-                                          labels.add(tag);
-                                          devices.add(d);
-                                          isBleList.add(true);
-                                          adapter.notifyDataSetChanged();
-                                      }
-                                  } catch (SecurityException ignored) {}
-                              }
-                          };
-
-                          if (scanner != null) {
-                              try {
-                                  scanner.startScan(scanCallback);
-                                  mainHandler.postDelayed(() -> {
-                                      try { scanner.stopScan(scanCallback); } catch (Exception ignored) {}
-                                  }, 8000);
-                              } catch (SecurityException ignored) {}
-                          }
-
-                          new AlertDialog.Builder(MainActivity.this)
-                              .setTitle("Select Light / Speaker BT")
-                              .setAdapter(adapter, (dialog, which) -> {
-                                  if (scanner != null) {
-                                      try { scanner.stopScan(scanCallback); } catch (Exception ignored) {}
-                                  }
-                                  BluetoothDevice selected = devices.get(which);
-                                  boolean isBle = isBleList.get(which);
-                                  closeConnections();
-                                  if (isBle) connectBLE(selected);
-                                  else connectClassic(selected);
-                              })
-                              .setNegativeButton("Cancel", (dialog, which) -> {
-                                  if (scanner != null) {
-                                      try { scanner.stopScan(scanCallback); } catch (Exception ignored) {}
-                                  }
-                              })
-                              .show();
-                      });
-                  }
-
-                  private void connectClassic(final BluetoothDevice device) {
-                      new Thread(() -> {
-                          try {
-                              String name = device.getName() != null ? device.getName() : "Classic BT";
-                              btSocket = device.createRfcommSocketToServiceRecord(SPP_UUID);
-                              btSocket.connect();
-                              btOutStream = btSocket.getOutputStream();
-                              callJS("onBTStatus(true, '" + name.replace("'", "") + "')");
-                          } catch (Exception e) {
-                              closeConnections();
-                              callJS("onBTStatus(false, 'Classic connect failed')");
-                          }
-                      }).start();
-                  }
-
-                  private void connectBLE(BluetoothDevice device) {
-                      try {
-                          String name = device.getName() != null ? device.getName() : "BLE Device";
-                          callJS("onBTStatus(false, 'Connecting BLE...')");
-                          bluetoothGatt = device.connectGatt(MainActivity.this, false, new BluetoothGattCallback() {
-                              @Override
-                              public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-                                  if (newState == BluetoothProfile.STATE_CONNECTED) {
-                                      try { gatt.discoverServices(); } catch (SecurityException ignored) {}
-                                  } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                                      writeChar = null;
-                                      callJS("onBTStatus(false, 'Disconnected')");
-                                  }
-                              }
-
-                              @Override
-                              public void onServicesDiscovered(BluetoothGatt gatt, int status) {
-                                  BluetoothGattCharacteristic found = null;
-                                  try {
-                                      BluetoothGattService srv = gatt.getService(UUID.fromString(targetServiceUuid));
-                                      if (srv != null) {
-                                          found = srv.getCharacteristic(UUID.fromString(targetCharUuid));
-                                      }
-                                  } catch (Exception ignored) {}
-
-                                  if (found == null) {
-                                      for (BluetoothGattService s : gatt.getServices()) {
-                                          for (BluetoothGattCharacteristic c : s.getCharacteristics()) {
-                                              int props = c.getProperties();
-                                              if ((props & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
-                                                  (props & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
-                                                  found = c;
-                                                  break;
-                                              }
-                                          }
-                                          if (found != null) break;
-                                      }
-                                  }
-
-                                  if (found != null) {
-                                      writeChar = found;
-                                      callJS("onBTStatus(true, '" + name.replace("'", "") + "')");
-                                  } else {
-                                      callJS("onBTStatus(false, 'No writable characteristic')");
-                                  }
-                              }
-                          });
-                      } catch (SecurityException e) {
-                          callJS("onBTStatus(false, 'Permission error')");
-                      }
-                  }
-
-                  @JavascriptInterface
-                  public void sendCommand(final String cmd) {
-                      handleSpeakerAudio(cmd);
-
-                      final byte[] data = (cmd + "\n").getBytes(StandardCharsets.UTF_8);
-                      if (bluetoothGatt != null && writeChar != null) {
-                          try {
-                              writeChar.setValue(data);
-                              bluetoothGatt.writeCharacteristic(writeChar);
-                          } catch (Exception ignored) {}
-                      } else if (btOutStream != null) {
-                          new Thread(() -> {
-                              try {
-                                  btOutStream.write(data);
-                                  btOutStream.flush();
-                              } catch (Exception ignored) {}
-                          }).start();
-                      }
-                  }
-
-                  private void handleSpeakerAudio(String cmd) {
+                  public void controlSpeaker(String action) {
                       if (audioManager == null) return;
-                      if (cmd.startsWith("VOL_UP")) {
+                      if (action.equals("VOL_UP")) {
                           audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
-                      } else if (cmd.startsWith("VOL_DOWN")) {
+                      } else if (action.equals("VOL_DOWN")) {
                           audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
-                      } else if (cmd.equals("SPEAKER_MUTE")) {
+                      } else if (action.equals("MUTE")) {
                           audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
-                      } else if (cmd.startsWith("SPEAKER_UNMUTE")) {
+                      } else if (action.equals("UNMUTE")) {
                           audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
-                      } else if (cmd.equals("MEDIA_PLAY") || cmd.equals("MEDIA_PAUSE")) {
-                          dispatchKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
-                      } else if (cmd.equals("MEDIA_NEXT")) {
-                          dispatchKey(KeyEvent.KEYCODE_MEDIA_NEXT);
-                      } else if (cmd.equals("MEDIA_PREV")) {
-                          dispatchKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                      } else if (action.equals("PLAY_PAUSE")) {
+                          dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                      } else if (action.equals("NEXT")) {
+                          dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT);
+                      } else if (action.equals("PREV")) {
+                          dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
                       }
                   }
 
-                  private void dispatchKey(int keyCode) {
+                  private void dispatchMediaKey(int keyCode) {
                       audioManager.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
                       audioManager.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
                   }
@@ -452,7 +230,7 @@ jobs:
           <head>
             <meta charset="UTF-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-            <title>BT Remote</title>
+            <title>IR Light & Speaker Remote</title>
             <style>
               :root {
                 --bg-main: #111317;
@@ -482,9 +260,9 @@ jobs:
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
-                margin-bottom: 14px;
+                margin-bottom: 12px;
               }
-              .bt-btn {
+              .ir-badge {
                 display: flex;
                 align-items: center;
                 gap: 8px;
@@ -493,19 +271,23 @@ jobs:
                 color: var(--text-light);
                 padding: 8px 14px;
                 border-radius: 12px;
-                font-size: 13px;
+                font-size: 12.5px;
                 font-weight: 600;
               }
-              .bt-dot {
+              .ir-dot {
                 width: 9px;
                 height: 9px;
                 border-radius: 50%;
                 background: #ef4444;
                 box-shadow: 0 0 8px #ef4444;
               }
-              .bt-dot.connected {
+              .ir-dot.ready {
                 background: #22c55e;
                 box-shadow: 0 0 8px #22c55e;
+              }
+              .ir-dot.blink {
+                background: #38bdf8;
+                box-shadow: 0 0 12px #38bdf8;
               }
               .icon-btn {
                 width: 42px;
@@ -657,14 +439,14 @@ jobs:
               }
               .modal h3 { font-size: 16px; margin-bottom: 12px; }
               .modal label { display: block; font-size: 12px; color: var(--text-muted); margin: 10px 0 4px; }
-              .modal input {
+              .modal select, .modal input {
                 width: 100%;
                 background: #12151a;
                 border: 1px solid #323a46;
                 color: #fff;
-                padding: 8px 10px;
+                padding: 9px 10px;
                 border-radius: 10px;
-                font-size: 12px;
+                font-size: 13px;
               }
               .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
               .btn-save { background: #3b82f6; color: #fff; border: none; padding: 8px 14px; border-radius: 10px; font-weight: 600; }
@@ -673,10 +455,10 @@ jobs:
           </head>
           <body>
             <div class="top-bar">
-              <button class="bt-btn" onclick="connectBT()">
-                <span class="bt-dot" id="btDot"></span>
-                <span id="btText">Connect BT</span>
-              </button>
+              <div class="ir-badge">
+                <span class="ir-dot" id="irDot"></span>
+                <span id="irText">Checking IR...</span>
+              </div>
               <button class="icon-btn" onclick="toggleModal(true)">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                   <line x1="4" y1="7" x2="20" y2="7"></line>
@@ -689,61 +471,63 @@ jobs:
               </button>
             </div>
 
-            <div class="status-pill" id="statusText">Ready</div>
+            <div class="status-pill" id="statusText">Point phone at light</div>
 
             <div class="remote-card">
+              <!-- 24-Key IR RGB Remote -->
               <div class="grid-4">
-                <button class="r-btn c-white dark-txt" onclick="sendCmd('BRIGHT_UP')">
+                <button class="r-btn c-white dark-txt" onclick="sendIR(0x00, 'Brightness +')">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                     <circle cx="12" cy="12" r="4"></circle>
                     <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
                   </svg>
                 </button>
-                <button class="r-btn c-white dark-txt" onclick="sendCmd('BRIGHT_DOWN')">
+                <button class="r-btn c-white dark-txt" onclick="sendIR(0x01, 'Brightness -')">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                     <circle cx="12" cy="12" r="3.5"></circle>
                     <path d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M7 17l-1.4 1.4M18.4 5.6L17 7"/>
                   </svg>
                 </button>
-                <button class="r-btn c-off" onclick="sendCmd('LIGHT_OFF')">OFF</button>
-                <button class="r-btn c-on" onclick="sendCmd('LIGHT_ON')">ON</button>
+                <button class="r-btn c-off" onclick="sendIR(0x02, 'Light OFF')">OFF</button>
+                <button class="r-btn c-on" onclick="sendIR(0x03, 'Light ON')">ON</button>
 
-                <button class="r-btn c-red" onclick="sendCmd('COLOR_RED')">R</button>
-                <button class="r-btn c-green" onclick="sendCmd('COLOR_GREEN')">G</button>
-                <button class="r-btn c-blue" onclick="sendCmd('COLOR_BLUE')">B</button>
-                <button class="r-btn c-white dark-txt" onclick="sendCmd('COLOR_WHITE')">W</button>
+                <button class="r-btn c-red" onclick="sendIR(0x04, 'Red')">R</button>
+                <button class="r-btn c-green" onclick="sendIR(0x05, 'Green')">G</button>
+                <button class="r-btn c-blue" onclick="sendIR(0x06, 'Blue')">B</button>
+                <button class="r-btn c-white dark-txt" onclick="sendIR(0x07, 'White')">W</button>
 
-                <button class="r-btn c-org1" onclick="sendCmd('COLOR_ORG1')"></button>
-                <button class="r-btn c-grn1" onclick="sendCmd('COLOR_GRN1')"></button>
-                <button class="r-btn c-blu1" onclick="sendCmd('COLOR_BLU1')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_FLASH')">FLASH</button>
+                <button class="r-btn c-org1" onclick="sendIR(0x08, 'Orange Light')"></button>
+                <button class="r-btn c-grn1" onclick="sendIR(0x09, 'Light Green')"></button>
+                <button class="r-btn c-blu1" onclick="sendIR(0x0A, 'Sky Blue')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendIR(0x0B, 'FLASH')">FLASH</button>
 
-                <button class="r-btn c-org2" onclick="sendCmd('COLOR_ORG2')"></button>
-                <button class="r-btn c-mint" onclick="sendCmd('COLOR_MINT')"></button>
-                <button class="r-btn c-purp1" onclick="sendCmd('COLOR_PURP1')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_STROBE')">STROBE</button>
+                <button class="r-btn c-org2" onclick="sendIR(0x0C, 'Orange')"></button>
+                <button class="r-btn c-mint" onclick="sendIR(0x0D, 'Mint')"></button>
+                <button class="r-btn c-purp1" onclick="sendIR(0x0E, 'Purple')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendIR(0x0F, 'STROBE')">STROBE</button>
 
-                <button class="r-btn c-yel1" onclick="sendCmd('COLOR_YEL1')"></button>
-                <button class="r-btn c-teal1" onclick="sendCmd('COLOR_TEAL1')"></button>
-                <button class="r-btn c-purp2" onclick="sendCmd('COLOR_PURP2')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_FADE')">FADE</button>
+                <button class="r-btn c-yel1" onclick="sendIR(0x10, 'Amber')"></button>
+                <button class="r-btn c-teal1" onclick="sendIR(0x11, 'Teal')"></button>
+                <button class="r-btn c-purp2" onclick="sendIR(0x12, 'Violet')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendIR(0x13, 'FADE')">FADE</button>
 
-                <button class="r-btn c-yel2" onclick="sendCmd('COLOR_YEL2')"></button>
-                <button class="r-btn c-teal2" onclick="sendCmd('COLOR_TEAL2')"></button>
-                <button class="r-btn c-pink" onclick="sendCmd('COLOR_PINK')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendCmd('MODE_SMOOTH')">SMOOTH</button>
+                <button class="r-btn c-yel2" onclick="sendIR(0x14, 'Yellow')"></button>
+                <button class="r-btn c-teal2" onclick="sendIR(0x15, 'Cyan')"></button>
+                <button class="r-btn c-pink" onclick="sendIR(0x16, 'Pink')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendIR(0x17, 'SMOOTH')">SMOOTH</button>
               </div>
 
-              <div class="divider">SPEAKER &amp; VOLUME</div>
+              <!-- Bluetooth Speaker Control -->
+              <div class="divider">BLUETOOTH SPEAKER &amp; VOLUME</div>
 
               <div class="grid-4">
-                <button class="r-btn c-spk" onclick="sendCmd('MEDIA_PREV')">
+                <button class="r-btn c-spk" onclick="sendSpk('PREV', 'Previous Song')">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
                 </button>
                 <button class="r-btn c-spk" id="playBtn" onclick="togglePlay()">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
                 </button>
-                <button class="r-btn c-spk" onclick="sendCmd('MEDIA_NEXT')">
+                <button class="r-btn c-spk" onclick="sendSpk('NEXT', 'Next Song')">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
                 </button>
                 <button class="r-btn c-mute small-txt" onclick="toggleMute()">MUTE</button>
@@ -770,16 +554,21 @@ jobs:
               </div>
             </div>
 
+            <!-- IR Address Settings Modal -->
             <div class="modal-overlay" id="settingsModal">
               <div class="modal">
-                <h3>BLE Settings</h3>
-                <label>Service UUID</label>
-                <input type="text" id="serviceUuid" value="0000ffe0-0000-1000-8000-00805f9b34fb" />
-                <label>Characteristic UUID</label>
-                <input type="text" id="charUuid" value="0000ffe1-0000-1000-8000-00805f9b34fb" />
+                <h3>IR Remote Code Type</h3>
+                <label>Select Remote Address</label>
+                <select id="addrPreset" onchange="onPresetChange()">
+                  <option value="EF00" selected>0xEF00 (Standard 24-Key RGB)</option>
+                  <option value="FF00">0xFF00 (Alt RGB Music Bulb)</option>
+                  <option value="CUSTOM">Custom Hex Address</option>
+                </select>
+                <label>Hex Address (4 digits)</label>
+                <input type="text" id="irAddress" value="EF00" />
                 <div class="modal-actions">
                   <button class="btn-close" onclick="toggleModal(false)">Close</button>
-                  <button class="btn-save" onclick="toggleModal(false)">Save</button>
+                  <button class="btn-save" onclick="saveSettings()">Save</button>
                 </div>
               </div>
             </div>
@@ -788,51 +577,62 @@ jobs:
               let volume = 60;
               let isMuted = false;
               let isPlaying = false;
+              let hasIR = false;
 
-              if (window.AndroidBT) {
-                volume = window.AndroidBT.getPhoneVolume();
+              const irDot = document.getElementById('irDot');
+              const irText = document.getElementById('irText');
+              const statusEl = document.getElementById('statusText');
+
+              if (window.AndroidRemote) {
+                hasIR = window.AndroidRemote.hasIrBlaster();
+                if (hasIR) {
+                  irDot.classList.add('ready');
+                  irText.textContent = "IR Blaster Ready";
+                } else {
+                  irText.textContent = "No IR Sensor on Phone";
+                  statusEl.textContent = "Speaker works, but phone has no IR LED";
+                }
+                volume = window.AndroidRemote.getPhoneVolume();
                 updateVolumeUI();
-              }
 
-              function connectBT() {
-                const sUuid = document.getElementById('serviceUuid').value;
-                const cUuid = document.getElementById('charUuid').value;
-                if (window.AndroidBT) {
-                  window.AndroidBT.openPicker(sUuid, cUuid);
-                } else {
-                  document.getElementById('statusText').textContent = "Run inside APK for Bluetooth";
+                const savedAddr = localStorage.getItem('ir_addr');
+                if (savedAddr) {
+                  document.getElementById('irAddress').value = savedAddr;
                 }
               }
 
-              function onBTStatus(connected, msg) {
-                const dot = document.getElementById('btDot');
-                const txt = document.getElementById('btText');
-                const st = document.getElementById('statusText');
-                if (connected) {
-                  dot.classList.add('connected');
-                  txt.textContent = msg;
-                  st.textContent = "Connected: " + msg;
-                } else {
-                  dot.classList.remove('connected');
-                  txt.textContent = "Connect BT";
-                  st.textContent = msg;
-                }
-              }
-
-              function sendCmd(cmd) {
+              function sendIR(cmdByte, label) {
                 if (navigator.vibrate) navigator.vibrate(25);
-                document.getElementById('statusText').textContent = "Sent: " + cmd;
-                if (window.AndroidBT) {
-                  window.AndroidBT.sendCommand(cmd);
+                const addr = document.getElementById('irAddress').value.trim();
+
+                if (window.AndroidRemote) {
+                  const ok = window.AndroidRemote.sendIrNec(addr, cmdByte);
+                  if (ok) {
+                    statusEl.textContent = "IR Sent: " + label;
+                    irDot.classList.add('blink');
+                    setTimeout(() => irDot.classList.remove('blink'), 150);
+                  } else {
+                    statusEl.textContent = "No IR Blaster hardware found";
+                  }
+                } else {
+                  statusEl.textContent = "IR Demo: " + label;
+                }
+              }
+
+              function sendSpk(action, label) {
+                if (navigator.vibrate) navigator.vibrate(25);
+                statusEl.textContent = "Speaker: " + label;
+                if (window.AndroidRemote) {
+                  window.AndroidRemote.controlSpeaker(action);
                 }
               }
 
               function changeVolume(dir) {
                 isMuted = false;
-                sendCmd(dir > 0 ? "VOL_UP" : "VOL_DOWN");
-                if (window.AndroidBT) {
+                sendSpk(dir > 0 ? "VOL_UP" : "VOL_DOWN", dir > 0 ? "Volume +" : "Volume -");
+                if (window.AndroidRemote) {
                   setTimeout(() => {
-                    volume = window.AndroidBT.getPhoneVolume();
+                    volume = window.AndroidRemote.getPhoneVolume();
                     updateVolumeUI();
                   }, 100);
                 } else {
@@ -844,7 +644,7 @@ jobs:
               function toggleMute() {
                 isMuted = !isMuted;
                 updateVolumeUI();
-                sendCmd(isMuted ? "SPEAKER_MUTE" : "SPEAKER_UNMUTE");
+                sendSpk(isMuted ? "MUTE" : "UNMUTE", isMuted ? "Muted" : "Unmuted");
               }
 
               function togglePlay() {
@@ -852,7 +652,7 @@ jobs:
                 document.getElementById('playBtn').innerHTML = isPlaying
                   ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
                   : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
-                sendCmd(isPlaying ? "MEDIA_PLAY" : "MEDIA_PAUSE");
+                sendSpk("PLAY_PAUSE", isPlaying ? "Play" : "Pause");
               }
 
               function updateVolumeUI() {
@@ -865,6 +665,20 @@ jobs:
                   lbl.textContent = "VOL " + volume + "%";
                   fill.style.width = volume + "%";
                 }
+              }
+
+              function onPresetChange() {
+                const val = document.getElementById('addrPreset').value;
+                if (val !== 'CUSTOM') {
+                  document.getElementById('irAddress').value = val;
+                }
+              }
+
+              function saveSettings() {
+                const addr = document.getElementById('irAddress').value.trim();
+                localStorage.setItem('ir_addr', addr);
+                toggleModal(false);
+                statusEl.textContent = "IR Address set to 0x" + addr;
               }
 
               function toggleModal(open) {
@@ -881,5 +695,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BT-Remote-APK
+          name: IR-Light-Speaker-Remote-APK
           path: app/build/outputs/apk/debug/app-debug.apk
