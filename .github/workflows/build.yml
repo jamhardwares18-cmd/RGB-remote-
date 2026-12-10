@@ -1,4 +1,4 @@
-name: Build IR Light & BT Speaker Remote APK
+name: Build IR Light & Speaker Finder APK
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate Complete Android IR + BT Project
+      - name: Generate Complete Android IR + Finder Project
         run: |
           mkdir -p app/src/main/java/com/btremote/app
           mkdir -p app/src/main/assets
@@ -69,7 +69,7 @@ jobs:
                   minSdk 23
                   targetSdk 34
                   versionCode 1
-                  versionName "1.0"
+                  versionName "1.1"
               }
 
               buildTypes {
@@ -163,8 +163,6 @@ jobs:
                           String clean = addrHex.trim().replace("0x", "").replace("0X", "");
                           int address16 = Integer.parseInt(clean, 16) & 0xFFFF;
 
-                          // Standard NEC 32-bit frame (LSB first):
-                          // 16-bit address + 8-bit command + 8-bit inverted command
                           long raw = ((long) address16)
                                    | (((long) (cmdByte & 0xFF)) << 16)
                                    | (((long) ((~cmdByte) & 0xFF)) << 24);
@@ -260,7 +258,7 @@ jobs:
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
-                margin-bottom: 12px;
+                margin-bottom: 10px;
               }
               .ir-badge {
                 display: flex;
@@ -281,14 +279,8 @@ jobs:
                 background: #ef4444;
                 box-shadow: 0 0 8px #ef4444;
               }
-              .ir-dot.ready {
-                background: #22c55e;
-                box-shadow: 0 0 8px #22c55e;
-              }
-              .ir-dot.blink {
-                background: #38bdf8;
-                box-shadow: 0 0 12px #38bdf8;
-              }
+              .ir-dot.ready { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+              .ir-dot.blink { background: #38bdf8; box-shadow: 0 0 12px #38bdf8; }
               .icon-btn {
                 width: 42px;
                 height: 42px;
@@ -303,7 +295,7 @@ jobs:
               .status-pill {
                 font-size: 12px;
                 color: var(--text-muted);
-                margin-bottom: 12px;
+                margin-bottom: 10px;
                 height: 18px;
                 text-align: center;
               }
@@ -395,60 +387,115 @@ jobs:
                 align-items: center;
                 gap: 6px;
               }
-              .vol-text {
-                font-size: 11px;
-                font-weight: 700;
-                color: #cbd5e1;
-              }
-              .vol-bar-bg {
-                width: 100%;
-                height: 6px;
-                background: #272d36;
-                border-radius: 99px;
-                overflow: hidden;
-              }
-              .vol-bar-fill {
-                height: 100%;
-                width: 60%;
-                background: linear-gradient(90deg, #38bdf8, #3b82f6);
-                border-radius: 99px;
-                transition: width 0.2s ease;
-              }
+              .vol-text { font-size: 11px; font-weight: 700; color: #cbd5e1; }
+              .vol-bar-bg { width: 100%; height: 6px; background: #272d36; border-radius: 99px; overflow: hidden; }
+              .vol-bar-fill { height: 100%; width: 60%; background: linear-gradient(90deg, #38bdf8, #3b82f6); border-radius: 99px; transition: width 0.2s ease; }
               .c-spk { background: linear-gradient(145deg, #374151, #1f2937); }
               .c-vol { background: linear-gradient(145deg, #3b82f6, #1d4ed8); }
               .c-mute { background: linear-gradient(145deg, #f59e0b, #b45309); }
 
+              /* Modal */
               .modal-overlay {
                 position: fixed;
                 inset: 0;
-                background: rgba(0,0,0,0.75);
+                background: rgba(0,0,0,0.82);
                 display: none;
                 align-items: center;
                 justify-content: center;
-                padding: 20px;
+                padding: 14px;
                 z-index: 100;
               }
               .modal-overlay.open { display: flex; }
               .modal {
                 width: 100%;
-                max-width: 320px;
+                max-width: 340px;
+                max-height: 88vh;
+                overflow-y: auto;
                 background: #1e232a;
                 border: 1px solid #333c48;
                 border-radius: 20px;
-                padding: 20px;
+                padding: 18px;
               }
-              .modal h3 { font-size: 16px; margin-bottom: 12px; }
-              .modal label { display: block; font-size: 12px; color: var(--text-muted); margin: 10px 0 4px; }
-              .modal select, .modal input {
+              .modal h3 { font-size: 15px; margin-bottom: 10px; color: #fff; }
+              .modal h4 { font-size: 13px; margin: 14px 0 6px; color: #38bdf8; border-top: 1px solid #2e3540; padding-top: 12px; }
+              .modal label { display: block; font-size: 11.5px; color: var(--text-muted); margin: 8px 0 4px; }
+              .modal select, .modal input[type="text"] {
                 width: 100%;
                 background: #12151a;
                 border: 1px solid #323a46;
                 color: #fff;
-                padding: 9px 10px;
+                padding: 8px 10px;
+                border-radius: 10px;
+                font-size: 12.5px;
+              }
+              .check-row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                margin-top: 12px;
+                font-size: 12.5px;
+                color: #e2e8f0;
+              }
+              .finder-controls {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                margin-top: 8px;
+              }
+              .cmd-pill {
+                flex: 1;
+                text-align: center;
+                background: #12151a;
+                border: 1px solid #38bdf8;
+                color: #38bdf8;
+                font-weight: 700;
+                padding: 7px;
                 border-radius: 10px;
                 font-size: 13px;
               }
-              .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+              .mini-btn {
+                background: #2b333f;
+                color: #fff;
+                border: none;
+                padding: 8px 10px;
+                border-radius: 10px;
+                font-size: 12px;
+                font-weight: 600;
+              }
+              .scan-btn {
+                width: 100%;
+                margin-top: 8px;
+                padding: 9px;
+                border-radius: 10px;
+                border: none;
+                background: #0ea5e9;
+                color: #fff;
+                font-weight: 700;
+                font-size: 12.5px;
+              }
+              .scan-btn.scanning { background: #ef4444; }
+              .assign-grid {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 6px;
+                margin-top: 10px;
+              }
+              .assign-btn {
+                background: #252c36;
+                border: 1px solid #3a4454;
+                color: #e2e8f0;
+                padding: 7px 4px;
+                border-radius: 8px;
+                font-size: 11px;
+                font-weight: 600;
+              }
+              .saved-list {
+                margin-top: 8px;
+                font-size: 11px;
+                color: #94a3b8;
+                line-height: 1.5;
+              }
+              .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
               .btn-save { background: #3b82f6; color: #fff; border: none; padding: 8px 14px; border-radius: 10px; font-weight: 600; }
               .btn-close { background: #334155; color: #fff; border: none; padding: 8px 14px; border-radius: 10px; }
             </style>
@@ -471,63 +518,61 @@ jobs:
               </button>
             </div>
 
-            <div class="status-pill" id="statusText">Point phone at light</div>
+            <div class="status-pill" id="statusText">Point phone at bulb</div>
 
             <div class="remote-card">
-              <!-- 24-Key IR RGB Remote -->
               <div class="grid-4">
-                <button class="r-btn c-white dark-txt" onclick="sendIR(0x00, 'Brightness +')">
+                <button class="r-btn c-white dark-txt" onclick="sendLightIR(0x00, 'Brightness +')">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                     <circle cx="12" cy="12" r="4"></circle>
                     <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
                   </svg>
                 </button>
-                <button class="r-btn c-white dark-txt" onclick="sendIR(0x01, 'Brightness -')">
+                <button class="r-btn c-white dark-txt" onclick="sendLightIR(0x01, 'Brightness -')">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                     <circle cx="12" cy="12" r="3.5"></circle>
                     <path d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M7 17l-1.4 1.4M18.4 5.6L17 7"/>
                   </svg>
                 </button>
-                <button class="r-btn c-off" onclick="sendIR(0x02, 'Light OFF')">OFF</button>
-                <button class="r-btn c-on" onclick="sendIR(0x03, 'Light ON')">ON</button>
+                <button class="r-btn c-off" onclick="sendLightIR(0x02, 'Light OFF')">OFF</button>
+                <button class="r-btn c-on" onclick="sendLightIR(0x03, 'Light ON')">ON</button>
 
-                <button class="r-btn c-red" onclick="sendIR(0x04, 'Red')">R</button>
-                <button class="r-btn c-green" onclick="sendIR(0x05, 'Green')">G</button>
-                <button class="r-btn c-blue" onclick="sendIR(0x06, 'Blue')">B</button>
-                <button class="r-btn c-white dark-txt" onclick="sendIR(0x07, 'White')">W</button>
+                <button class="r-btn c-red" onclick="sendLightIR(0x04, 'Red')">R</button>
+                <button class="r-btn c-green" onclick="sendLightIR(0x05, 'Green')">G</button>
+                <button class="r-btn c-blue" onclick="sendLightIR(0x06, 'Blue')">B</button>
+                <button class="r-btn c-white dark-txt" onclick="sendLightIR(0x07, 'White')">W</button>
 
-                <button class="r-btn c-org1" onclick="sendIR(0x08, 'Orange Light')"></button>
-                <button class="r-btn c-grn1" onclick="sendIR(0x09, 'Light Green')"></button>
-                <button class="r-btn c-blu1" onclick="sendIR(0x0A, 'Sky Blue')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendIR(0x0B, 'FLASH')">FLASH</button>
+                <button class="r-btn c-org1" onclick="sendLightIR(0x08, 'Orange Light')"></button>
+                <button class="r-btn c-grn1" onclick="sendLightIR(0x09, 'Light Green')"></button>
+                <button class="r-btn c-blu1" onclick="sendLightIR(0x0A, 'Sky Blue')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendLightIR(0x0B, 'FLASH')">FLASH</button>
 
-                <button class="r-btn c-org2" onclick="sendIR(0x0C, 'Orange')"></button>
-                <button class="r-btn c-mint" onclick="sendIR(0x0D, 'Mint')"></button>
-                <button class="r-btn c-purp1" onclick="sendIR(0x0E, 'Purple')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendIR(0x0F, 'STROBE')">STROBE</button>
+                <button class="r-btn c-org2" onclick="sendLightIR(0x0C, 'Orange')"></button>
+                <button class="r-btn c-mint" onclick="sendLightIR(0x0D, 'Mint')"></button>
+                <button class="r-btn c-purp1" onclick="sendLightIR(0x0E, 'Purple')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendLightIR(0x0F, 'STROBE')">STROBE</button>
 
-                <button class="r-btn c-yel1" onclick="sendIR(0x10, 'Amber')"></button>
-                <button class="r-btn c-teal1" onclick="sendIR(0x11, 'Teal')"></button>
-                <button class="r-btn c-purp2" onclick="sendIR(0x12, 'Violet')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendIR(0x13, 'FADE')">FADE</button>
+                <button class="r-btn c-yel1" onclick="sendLightIR(0x10, 'Amber')"></button>
+                <button class="r-btn c-teal1" onclick="sendLightIR(0x11, 'Teal')"></button>
+                <button class="r-btn c-purp2" onclick="sendLightIR(0x12, 'Violet')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendLightIR(0x13, 'FADE')">FADE</button>
 
-                <button class="r-btn c-yel2" onclick="sendIR(0x14, 'Yellow')"></button>
-                <button class="r-btn c-teal2" onclick="sendIR(0x15, 'Cyan')"></button>
-                <button class="r-btn c-pink" onclick="sendIR(0x16, 'Pink')"></button>
-                <button class="r-btn c-mode small-txt" onclick="sendIR(0x17, 'SMOOTH')">SMOOTH</button>
+                <button class="r-btn c-yel2" onclick="sendLightIR(0x14, 'Yellow')"></button>
+                <button class="r-btn c-teal2" onclick="sendLightIR(0x15, 'Cyan')"></button>
+                <button class="r-btn c-pink" onclick="sendLightIR(0x16, 'Pink')"></button>
+                <button class="r-btn c-mode small-txt" onclick="sendLightIR(0x17, 'SMOOTH')">SMOOTH</button>
               </div>
 
-              <!-- Bluetooth Speaker Control -->
-              <div class="divider">BLUETOOTH SPEAKER &amp; VOLUME</div>
+              <div class="divider">SPEAKER &amp; VOLUME</div>
 
               <div class="grid-4">
-                <button class="r-btn c-spk" onclick="sendSpk('PREV', 'Previous Song')">
+                <button class="r-btn c-spk" onclick="handleSpeaker('PREV', 'Previous')">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
                 </button>
                 <button class="r-btn c-spk" id="playBtn" onclick="togglePlay()">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
                 </button>
-                <button class="r-btn c-spk" onclick="sendSpk('NEXT', 'Next Song')">
+                <button class="r-btn c-spk" onclick="handleSpeaker('NEXT', 'Next')">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
                 </button>
                 <button class="r-btn c-mute small-txt" onclick="toggleMute()">MUTE</button>
@@ -554,21 +599,56 @@ jobs:
               </div>
             </div>
 
-            <!-- IR Address Settings Modal -->
+            <!-- Settings & IR Volume Finder Modal -->
             <div class="modal-overlay" id="settingsModal">
               <div class="modal">
-                <h3>IR Remote Code Type</h3>
-                <label>Select Remote Address</label>
+                <h3>Light &amp; Speaker Settings</h3>
+                <label>Light IR Address</label>
                 <select id="addrPreset" onchange="onPresetChange()">
-                  <option value="EF00" selected>0xEF00 (Standard 24-Key RGB)</option>
-                  <option value="FF00">0xFF00 (Alt RGB Music Bulb)</option>
-                  <option value="CUSTOM">Custom Hex Address</option>
+                  <option value="EF00">0xEF00 (Standard 24-Key)</option>
+                  <option value="FF00">0xFF00 (Alternative)</option>
+                  <option value="CUSTOM">Custom Hex</option>
                 </select>
-                <label>Hex Address (4 digits)</label>
+                <label>Hex Address</label>
                 <input type="text" id="irAddress" value="EF00" />
+
+                <label class="check-row">
+                  <input type="checkbox" id="usePhoneBtAudio" checked />
+                  <span>Also control Phone BT Volume</span>
+                </label>
+
+                <h4>Bulb IR Speaker Code Finder</h4>
+                <label>Speaker IR Address to Test</label>
+                <select id="spkScanAddr">
+                  <option value="EF00">0xEF00 (Same as Light)</option>
+                  <option value="FF00">0xFF00 (MP3/Bulb Audio)</option>
+                  <option value="00FF">0x00FF</option>
+                  <option value="FE01">0xFE01</option>
+                </select>
+
+                <div class="finder-controls">
+                  <button class="mini-btn" onclick="stepCmd(-1)">-1</button>
+                  <div class="cmd-pill" id="testCmdLabel">Cmd: 0x18</div>
+                  <button class="mini-btn" onclick="stepCmd(1)">+1</button>
+                  <button class="mini-btn" style="background:#22c55e;color:#000" onclick="fireTestCmd()">Test</button>
+                </div>
+
+                <button class="scan-btn" id="scanBtn" onclick="toggleAutoScan()">Auto Scan (0x18 -> 0xFF)</button>
+
+                <div class="assign-grid">
+                  <button class="assign-btn" onclick="assignCode('VOL_UP')">Save VOL+</button>
+                  <button class="assign-btn" onclick="assignCode('VOL_DOWN')">Save VOL-</button>
+                  <button class="assign-btn" onclick="assignCode('MUTE')">Save MUTE</button>
+                  <button class="assign-btn" onclick="assignCode('PLAY_PAUSE')">Save PLAY</button>
+                  <button class="assign-btn" onclick="assignCode('PREV')">Save PREV</button>
+                  <button class="assign-btn" onclick="assignCode('NEXT')">Save NEXT</button>
+                </div>
+
+                <div class="saved-list" id="savedList">No IR speaker codes saved yet.</div>
+
                 <div class="modal-actions">
-                  <button class="btn-close" onclick="toggleModal(false)">Close</button>
-                  <button class="btn-save" onclick="saveSettings()">Save</button>
+                  <button class="btn-close" onclick="clearSavedCodes()">Reset IR</button>
+                  <button class="btn-save" onclick="saveSettings()">Done</button>
                 </div>
               </div>
             </div>
@@ -577,60 +657,81 @@ jobs:
               let volume = 60;
               let isMuted = false;
               let isPlaying = false;
-              let hasIR = false;
+              let testCmd = 0x18;
+              let scanTimer = null;
+              let speakerIrMap = {};
+
+              try {
+                speakerIrMap = JSON.parse(localStorage.getItem('spk_ir_map') || '{}');
+              } catch (e) { speakerIrMap = {}; }
 
               const irDot = document.getElementById('irDot');
               const irText = document.getElementById('irText');
               const statusEl = document.getElementById('statusText');
 
               if (window.AndroidRemote) {
-                hasIR = window.AndroidRemote.hasIrBlaster();
-                if (hasIR) {
+                if (window.AndroidRemote.hasIrBlaster()) {
                   irDot.classList.add('ready');
                   irText.textContent = "IR Blaster Ready";
                 } else {
-                  irText.textContent = "No IR Sensor on Phone";
-                  statusEl.textContent = "Speaker works, but phone has no IR LED";
+                  irText.textContent = "No IR Sensor";
                 }
                 volume = window.AndroidRemote.getPhoneVolume();
                 updateVolumeUI();
 
                 const savedAddr = localStorage.getItem('ir_addr');
-                if (savedAddr) {
-                  document.getElementById('irAddress').value = savedAddr;
-                }
+                if (savedAddr) document.getElementById('irAddress').value = savedAddr;
+
+                const savedBt = localStorage.getItem('use_phone_bt');
+                if (savedBt !== null) document.getElementById('usePhoneBtAudio').checked = (savedBt === 'true');
+              }
+              renderSavedList();
+
+              function hex2(n) {
+                return n.toString(16).toUpperCase().padStart(2, '0');
               }
 
-              function sendIR(cmdByte, label) {
+              function blinkIR() {
+                irDot.classList.add('blink');
+                setTimeout(() => irDot.classList.remove('blink'), 140);
+              }
+
+              function sendLightIR(cmdByte, label) {
                 if (navigator.vibrate) navigator.vibrate(25);
                 const addr = document.getElementById('irAddress').value.trim();
-
                 if (window.AndroidRemote) {
                   const ok = window.AndroidRemote.sendIrNec(addr, cmdByte);
-                  if (ok) {
-                    statusEl.textContent = "IR Sent: " + label;
-                    irDot.classList.add('blink');
-                    setTimeout(() => irDot.classList.remove('blink'), 150);
-                  } else {
-                    statusEl.textContent = "No IR Blaster hardware found";
-                  }
+                  statusEl.textContent = ok ? ("IR Sent: " + label) : "No IR Blaster";
+                  if (ok) blinkIR();
                 } else {
                   statusEl.textContent = "IR Demo: " + label;
                 }
               }
 
-              function sendSpk(action, label) {
+              function handleSpeaker(key, label) {
                 if (navigator.vibrate) navigator.vibrate(25);
-                statusEl.textContent = "Speaker: " + label;
-                if (window.AndroidRemote) {
-                  window.AndroidRemote.controlSpeaker(action);
+                let msg = "Speaker: " + label;
+
+                // 1. Send Bulb's saved IR code if found
+                if (speakerIrMap[key] && window.AndroidRemote) {
+                  window.AndroidRemote.sendIrNec(speakerIrMap[key].addr, speakerIrMap[key].cmd);
+                  blinkIR();
+                  msg += " (IR 0x" + hex2(speakerIrMap[key].cmd) + ")";
                 }
+
+                // 2. Also adjust Phone Bluetooth audio if enabled
+                if (document.getElementById('usePhoneBtAudio').checked && window.AndroidRemote) {
+                  window.AndroidRemote.controlSpeaker(key);
+                }
+
+                statusEl.textContent = msg;
               }
 
               function changeVolume(dir) {
                 isMuted = false;
-                sendSpk(dir > 0 ? "VOL_UP" : "VOL_DOWN", dir > 0 ? "Volume +" : "Volume -");
-                if (window.AndroidRemote) {
+                const key = dir > 0 ? "VOL_UP" : "VOL_DOWN";
+                handleSpeaker(key, dir > 0 ? "Volume +" : "Volume -");
+                if (document.getElementById('usePhoneBtAudio').checked && window.AndroidRemote) {
                   setTimeout(() => {
                     volume = window.AndroidRemote.getPhoneVolume();
                     updateVolumeUI();
@@ -644,7 +745,14 @@ jobs:
               function toggleMute() {
                 isMuted = !isMuted;
                 updateVolumeUI();
-                sendSpk(isMuted ? "MUTE" : "UNMUTE", isMuted ? "Muted" : "Unmuted");
+                if (speakerIrMap['MUTE'] && window.AndroidRemote) {
+                  window.AndroidRemote.sendIrNec(speakerIrMap['MUTE'].addr, speakerIrMap['MUTE'].cmd);
+                  blinkIR();
+                }
+                if (document.getElementById('usePhoneBtAudio').checked && window.AndroidRemote) {
+                  window.AndroidRemote.controlSpeaker(isMuted ? "MUTE" : "UNMUTE");
+                }
+                statusEl.textContent = isMuted ? "Muted" : "Unmuted";
               }
 
               function togglePlay() {
@@ -652,7 +760,7 @@ jobs:
                 document.getElementById('playBtn').innerHTML = isPlaying
                   ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
                   : '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
-                sendSpk("PLAY_PAUSE", isPlaying ? "Play" : "Pause");
+                handleSpeaker("PLAY_PAUSE", isPlaying ? "Play" : "Pause");
               }
 
               function updateVolumeUI() {
@@ -667,21 +775,80 @@ jobs:
                 }
               }
 
+              // Finder functions
+              function stepCmd(delta) {
+                testCmd = (testCmd + delta + 256) % 256;
+                document.getElementById('testCmdLabel').textContent = "Cmd: 0x" + hex2(testCmd);
+              }
+
+              function fireTestCmd() {
+                const addr = document.getElementById('spkScanAddr').value;
+                document.getElementById('testCmdLabel').textContent = "Cmd: 0x" + hex2(testCmd);
+                if (window.AndroidRemote) {
+                  window.AndroidRemote.sendIrNec(addr, testCmd);
+                  blinkIR();
+                }
+                statusEl.textContent = "Testing " + addr + " : 0x" + hex2(testCmd);
+              }
+
+              function toggleAutoScan() {
+                const btn = document.getElementById('scanBtn');
+                if (scanTimer) {
+                  clearInterval(scanTimer);
+                  scanTimer = null;
+                  btn.classList.remove('scanning');
+                  btn.textContent = "Auto Scan (0x" + hex2(testCmd) + " -> 0xFF)";
+                  return;
+                }
+                btn.classList.add('scanning');
+                btn.textContent = "STOP SCAN (Testing 0x" + hex2(testCmd) + ")";
+                fireTestCmd();
+                scanTimer = setInterval(() => {
+                  stepCmd(1);
+                  btn.textContent = "STOP SCAN (Testing 0x" + hex2(testCmd) + ")";
+                  fireTestCmd();
+                  if (testCmd === 0xFF) toggleAutoScan();
+                }, 900);
+              }
+
+              function assignCode(key) {
+                if (scanTimer) toggleAutoScan();
+                const addr = document.getElementById('spkScanAddr').value;
+                speakerIrMap[key] = { addr: addr, cmd: testCmd };
+                localStorage.setItem('spk_ir_map', JSON.stringify(speakerIrMap));
+                renderSavedList();
+                statusEl.textContent = "Saved " + key + " -> " + addr + ":0x" + hex2(testCmd);
+              }
+
+              function clearSavedCodes() {
+                speakerIrMap = {};
+                localStorage.removeItem('spk_ir_map');
+                renderSavedList();
+              }
+
+              function renderSavedList() {
+                const keys = Object.keys(speakerIrMap);
+                const el = document.getElementById('savedList');
+                if (keys.length === 0) {
+                  el.textContent = "No IR speaker codes saved yet.";
+                  return;
+                }
+                el.textContent = "Saved: " + keys.map(k => k + "=" + speakerIrMap[k].addr + ":0x" + hex2(speakerIrMap[k].cmd)).join(", ");
+              }
+
               function onPresetChange() {
                 const val = document.getElementById('addrPreset').value;
-                if (val !== 'CUSTOM') {
-                  document.getElementById('irAddress').value = val;
-                }
+                if (val !== 'CUSTOM') document.getElementById('irAddress').value = val;
               }
 
               function saveSettings() {
-                const addr = document.getElementById('irAddress').value.trim();
-                localStorage.setItem('ir_addr', addr);
+                localStorage.setItem('ir_addr', document.getElementById('irAddress').value.trim());
+                localStorage.setItem('use_phone_bt', document.getElementById('usePhoneBtAudio').checked);
                 toggleModal(false);
-                statusEl.textContent = "IR Address set to 0x" + addr;
               }
 
               function toggleModal(open) {
+                if (!open && scanTimer) toggleAutoScan();
                 document.getElementById('settingsModal').classList.toggle('open', open);
               }
             </script>
@@ -695,5 +862,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: IR-Light-Speaker-Remote-APK
+          name: IR-Light-Speaker-Finder-APK
           path: app/build/outputs/apk/debug/app-debug.apk
